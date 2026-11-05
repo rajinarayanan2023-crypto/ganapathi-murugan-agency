@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { motion } from 'framer-motion'
 import toast from 'react-hot-toast'
 import { Link, useNavigate } from 'react-router-dom'
-import { Wallet, IndianRupee, TrendingUp, Users, Pencil, ChevronLeft, ChevronRight, UserPlus, CalendarDays, Receipt, HandCoins, Trash2, Banknote, Lock, LockOpen, Info } from 'lucide-react'
+import { Wallet, IndianRupee, TrendingUp, Users, Pencil, ChevronLeft, ChevronRight, UserPlus, CalendarDays, Receipt, HandCoins, Trash2, Banknote, Lock, LockOpen, Info, AlertTriangle } from 'lucide-react'
 import { useData } from '../context/DataContext.jsx'
 import { useLanguage } from '../context/LanguageContext.jsx'
 import { SALARY_TEXT } from '../i18n/salary.js'
@@ -16,6 +16,8 @@ import {
   monthlyPaymentTotal,
   monthlyPaymentEntries,
   carryForwardBalance,
+  hasImplausibleJoinDate,
+  EARLIEST_SANE_JOIN_DATE,
   sortedSalaryHistory,
 } from '../utils/salary.js'
 import { formatCurrency, formatDate, formatDateTime, formatEmployeeName, todayISO } from '../utils/format.js'
@@ -155,7 +157,15 @@ export default function Salary() {
   // loadAttendanceMonth no-ops for a month already cached this session.
   useEffect(() => {
     if (!activeEmployees.length) return
-    const earliestJoin = activeEmployees.reduce((min, e) => (e.joinDate < min ? e.joinDate : min), activeEmployees[0].joinDate)
+    // Excludes anyone with an implausible join_date (see carryForwardBalance's
+    // own comment) from this reduction — otherwise one bad date alone would
+    // still drag the whole preload range back to it, firing a huge burst of
+    // (likely backend-rejected, since year is out of any sane range) fetches
+    // for every OTHER employee too, not just the one with bad data.
+    const plausibleEmployees = activeEmployees.filter((e) => !hasImplausibleJoinDate(e))
+    const earliestJoin = plausibleEmployees.length
+      ? plausibleEmployees.reduce((min, e) => (e.joinDate < min ? e.joinDate : min), plausibleEmployees[0].joinDate)
+      : EARLIEST_SANE_JOIN_DATE
     const [startY, startM] = earliestJoin.split('-').map(Number)
     const target = viewYear * 12 + viewMonthIdx
     let y = startY
@@ -206,6 +216,13 @@ export default function Salary() {
           paymentTotal,
           carryForward,
           netPayable,
+          // See carryForwardBalance's own comment — an employee saved before
+          // the backend's join_date floor existed can still have one old
+          // enough to be implausible. Flagged here (rather than silently) so
+          // the manager knows this row's carry-forward is being treated as 0
+          // (no reliable history), not that the employee genuinely has
+          // nothing outstanding from before.
+          hasImplausibleJoinDate: hasImplausibleJoinDate(emp),
           // Plain-text/number mirrors of what's visually shown, used only for
           // CSV export (via exportField below) — several columns below have
           // no `field` at all (their value is computed from `pay`/`creditTotal`
@@ -313,12 +330,30 @@ export default function Salary() {
       // Credit modal's own monthly scoping. payableSnapshot freezes what
       // this row's Payable figure showed at the moment of payment (see
       // SalaryPayment's backend docstring) — purely informational, it's
-      // never read back into any calculation here.
+      // never read back into any calculation here. Clamped to the backend's
+      // own Decimal(10,2) column limit as a last line of defense — the
+      // employees with an implausible join_date that used to blow past this
+      // are already handled upstream (carryForwardBalance returns 0 for
+      // them), but this guards against ANY future path that computes
+      // netPayable wrong, so a save can never hard-fail on this again.
+      // Rounded to 2 decimals BEFORE clamping, not just bounded in size —
+      // netPayable is a chain of several already-rounded figures added/
+      // subtracted together (earnedAmount − creditTotal − paymentTotal +
+      // carryForward), and floating-point arithmetic on decimals like 446.19
+      // can itself reintroduce noise (e.g. 446.19 − 546.19 lands on
+      // -100.00000000000006 in JS, not a clean -100) — invisible on screen
+      // since formatCurrency always displays 2 decimals regardless, but
+      // Pydantic's Decimal(10,2) counts every digit in that raw value and
+      // rejects it, which is exactly what tripped this same error a second
+      // time with a perfectly normal-sized amount.
+      const MAX_SNAPSHOT_AMOUNT = 99999999.99
+      const roundedNetPayable = Math.round((Number(paymentTarget.netPayable) || 0) * 100) / 100
+      const clampedSnapshot = Math.max(-MAX_SNAPSHOT_AMOUNT, Math.min(MAX_SNAPSHOT_AMOUNT, roundedNetPayable))
       await addSalaryPayment(paymentTarget.id, {
         periodYear: viewYear,
         periodMonth: viewMonthIdx + 1,
         amountPaid: num,
-        payableSnapshot: paymentTarget.netPayable,
+        payableSnapshot: clampedSnapshot,
         paidDate: paymentDate,
         note: paymentNote.trim(),
       })
@@ -364,7 +399,14 @@ export default function Salary() {
       exportField: 'nameExport',
       body: (row) => (
         <>
-          <p className="font-medium text-slate-800">{formatEmployeeName(row)}</p>
+          <p className="flex items-center gap-1 font-medium text-slate-800">
+            {formatEmployeeName(row)}
+            {row.hasImplausibleJoinDate ? (
+              <AppTooltip title={t.joinDateImplausibleHint}>
+                <AlertTriangle size={13} className="shrink-0 cursor-help text-amber-500" />
+              </AppTooltip>
+            ) : null}
+          </p>
           <p className="text-xs font-medium text-slate-400">{roleLabels[row.role] || row.role}</p>
         </>
       ),

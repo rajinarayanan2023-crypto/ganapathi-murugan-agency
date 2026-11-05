@@ -84,7 +84,28 @@ export function monthlyPaymentTotal(employee, year, monthIdx) {
 // starting point) try to compute/fetch over a thousand months on every load.
 const MAX_CARRY_FORWARD_MONTHS = 1200
 
+// Same floor the backend enforces on NEW/updated join_dates (see
+// app/schemas/employee.py's _EARLIEST_SANE_JOIN_DATE) — but that check only
+// ever runs on a write, deliberately never re-applied when reading an
+// existing employee back out (a rule added after some employees already
+// existed must never lock out those now-"invalid" rows). So a pre-existing
+// employee can still have a join_date older than this sitting in the
+// database today. Capping the walk at MAX_CARRY_FORWARD_MONTHS above stops
+// it from running forever, but 1200 months of real pay/credit/payment
+// arithmetic compounding from a bogus start date still produces a balance
+// large enough to blow past the Decimal(10,2) column it gets saved into
+// (see Salary.jsx's payableSnapshot) — this is caught earlier, before that
+// walk even starts, so an implausible join_date yields a plain 0 (no
+// reliable carry-forward data) instead of a number that's merely small
+// enough to not crash.
+export const EARLIEST_SANE_JOIN_DATE = '1970-01-01'
+
+export function hasImplausibleJoinDate(employee) {
+  return !!employee?.joinDate && employee.joinDate < EARLIEST_SANE_JOIN_DATE
+}
+
 export function carryForwardBalance(employee, attendanceForEmployee, year, monthIdx) {
+  if (hasImplausibleJoinDate(employee)) return 0
   const [joinYear, joinMonthNum] = (employee?.joinDate || '1970-01-01').split('-').map(Number)
   let y = joinYear
   let m = joinMonthNum - 1

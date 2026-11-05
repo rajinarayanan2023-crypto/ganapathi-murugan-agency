@@ -17,6 +17,8 @@ export const SALARY_TEXT = {
     payableOverdrawnNote: 'Already took more credit/payment than earned so far — owes this back',
     colActions: 'Actions',
     employeeCreatedByLabel: (name, dateTime) => `Added by ${name} on ${dateTime}`,
+    joinDateImplausibleHint:
+      "This employee's join date looks incorrect, so a carried-forward balance can't be reliably calculated (treated as ₹0 for now). Please correct their join date.",
     employeeCreditsButton: 'Employee Credits',
     creditModalTitle: (name) => `Employee Credit — ${name}`,
     creditNoteEmpty: 'No reason given',
@@ -109,6 +111,8 @@ export const SALARY_TEXT = {
     payableOverdrawnNote: 'இதுவரை சம்பாதித்ததை விட அதிக கடன்/சம்பளம் ஏற்கனவே பெறப்பட்டுள்ளது — இதைத் திரும்பச் செலுத்த வேண்டும்',
     colActions: 'செயல்கள்',
     employeeCreatedByLabel: (name, dateTime) => `${name} அவர்களால் ${dateTime} அன்று சேர்க்கப்பட்டது`,
+    joinDateImplausibleHint:
+      'இந்த ஊழியரின் சேர்ந்த தேதி தவறாக உள்ளது, எனவே முந்தைய இருப்பு நிலுவையை நம்பகமாக கணக்கிட முடியவில்லை (தற்போது ₹0 ஆக கருதப்படுகிறது). தேதியை சரிசெய்யவும்.',
     employeeCreditsButton: 'ஊழியர் கடன்கள்',
     creditModalTitle: (name) => `ஊழியர் கடன் — ${name}`,
     creditNoteEmpty: 'காரணம் குறிப்பிடப்படவில்லை',

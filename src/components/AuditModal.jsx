@@ -411,10 +411,23 @@ export default function AuditModal({
   // rate-history race needed fixing.
   const previousMonthSalaryRows = useMemo(() => {
     if (!previousMonthInfo) return []
-    return (employees || []).map((emp) => {
+    const employeeRows = (employees || []).map((emp) => {
+      // fullMonthSalary (not earnedAmount) — the audit office wants each
+      // employee's fixed monthly salary rate for that month, not the
+      // attendance-prorated amount they actually earned (earnedAmount is 0
+      // for any day with no attendance marked, so it understates — often to
+      // literally ₹0 — rather than showing the flat salary figure this
+      // report is meant to show).
       const pay = computeMonthlyPay(emp, attendance[emp.id], previousMonthInfo.year, previousMonthInfo.monthIdx)
-      return { employeeId: emp.id, name: emp.name, computedAmount: Math.round(pay.earnedAmount) }
+      return { employeeId: emp.id, name: emp.name, computedAmount: Math.round(pay.fullMonthSalary) }
     })
+    // Kaliraj isn't an Employee record in this system at all (paid outside
+    // its payroll records entirely), but the audit office still wants him on
+    // this report every month at his own fixed rate — a static row, not
+    // derived from any real employee/attendance data. Same employeeId-keyed
+    // edit/export/total handling as every other row below treats this one
+    // identically once it exists, so nothing else needed changing.
+    return [...employeeRows, { employeeId: 'static-kaliraj', name: 'Kaliraj (Manager)', computedAmount: 15000 }]
   }, [previousMonthInfo, employees, attendance])
   const previousMonthLabel = previousMonthInfo
     ? new Date(previousMonthInfo.year, previousMonthInfo.monthIdx, 1).toLocaleDateString(language === 'ta' ? 'ta-IN' : 'en-IN', {
