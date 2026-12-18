@@ -741,7 +741,8 @@ export default function Lubricants() {
                 value={form.unit}
                 onChange={(e) => setForm({ ...form, unit: e.target.value })}
                 placeholder={t.placeholderUnit}
-                disabled={saving}
+                disabled
+                readOnly
               />
             </Field>
             {editingId ? (
