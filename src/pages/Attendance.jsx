@@ -8,7 +8,7 @@ import { useLanguage } from '../context/LanguageContext.jsx'
 import { ATTENDANCE_TEXT } from '../i18n/attendance.js'
 import { EMPLOYEES_TEXT } from '../i18n/employees.js'
 import { COMMON_TEXT } from '../i18n/common.js'
-import { STATUS_OPTIONS, nextDateISO, previousDateISO } from '../utils/attendance.js'
+import { STATUS_OPTIONS, shiftUnits, nextDateISO, previousDateISO } from '../utils/attendance.js'
 import { formatDate, formatDayLabel, formatEmployeeName, todayISO, toISODate } from '../utils/format.js'
 import EmptyState from '../components/EmptyState.jsx'
 import DataTable from '../components/DataTable.jsx'
@@ -104,6 +104,9 @@ export default function Attendance() {
   // affects every active staff member at once, so a stray click shouldn't
   // be able to fire it immediately.
   const [confirmMarkAll, setConfirmMarkAll] = useState(null)
+  // Status picked from the legend in the monthly view: matching cells are
+  // emphasised, everything else fades. null = no highlight.
+  const [highlightStatus, setHighlightStatus] = useState(null)
 
   // History tab browses a different month than "today" — load whichever
   // month is actually being viewed/marked; loadAttendanceMonth no-ops if
@@ -137,6 +140,35 @@ export default function Attendance() {
     }
     return days
   }, [viewYear, viewMonthIdx])
+
+  // Per-status day counts across active staff for the viewed month, plus each
+  // employee's total shift units (1 shift = 1, double = 2, off/leave = 0).
+  // Denominator for the Present shifts column: days elapsed so far in the viewed
+  // month (today's date for the current month, the full month once it's closed).
+  const viewedMonthStart = new Date(viewYear, viewMonthIdx, 1)
+  const currentMonthStart = new Date(now.getFullYear(), now.getMonth(), 1)
+  const elapsedDays =
+    viewedMonthStart.getTime() === currentMonthStart.getTime()
+      ? now.getDate()
+      : viewedMonthStart < currentMonthStart
+        ? monthDays.length
+        : 0
+
+  const monthStats = useMemo(() => {
+    const byStatus = {}
+    const totals = {}
+    for (const emp of activeEmployees) {
+      let total = 0
+      for (const d of monthDays) {
+        const record = attendance[emp.id]?.[d]
+        if (!record?.status) continue
+        byStatus[record.status] = (byStatus[record.status] || 0) + 1
+        total += shiftUnits(record)
+      }
+      totals[emp.id] = total
+    }
+    return { byStatus, totals, grand: Object.values(totals).reduce((a, b) => a + b, 0) }
+  }, [activeEmployees, monthDays, attendance])
 
   const monthLabel = new Date(viewYear, viewMonthIdx, 1).toLocaleDateString(language === 'ta' ? 'ta-IN' : 'en-IN', {
     month: 'long',
@@ -596,6 +628,9 @@ export default function Attendance() {
                             <div className="text-[9px] font-normal text-brand-400">{formatDayLabel(d)}</div>
                           </th>
                         ))}
+                        <th className="sticky right-0 top-0 z-20 min-w-[150px] bg-brand-50 px-2 pb-1 pt-1 text-center text-xs font-semibold text-brand-700">
+                          {t.presentShifts}
+                        </th>
                       </tr>
                     </thead>
                     <tbody>
@@ -613,7 +648,9 @@ export default function Attendance() {
                                       ? `${t.statusLabel[status]}${record?.startTime ? ` · ${record.startTime}` : ''}`
                                       : t.noRecord
                                   }
-                                  className="mx-auto flex h-5 w-5 items-center justify-center"
+                                  className={`mx-auto flex h-5 w-5 items-center justify-center transition-all duration-200 ${
+                                    highlightStatus && status !== highlightStatus ? 'opacity-15' : highlightStatus ? 'scale-125' : ''
+                                  }`}
                                 >
                                   {!status ? (
                                     <span className="h-1.5 w-1.5 rounded-full bg-slate-200" />
@@ -630,19 +667,40 @@ export default function Attendance() {
                               </td>
                             )
                           })}
+                          <td className="sticky right-0 z-10 whitespace-nowrap bg-inherit px-2 py-1 text-center text-sm font-bold text-slate-700">
+                            {monthStats.totals[emp.id] ?? 0}
+                            <span className="font-medium text-slate-400">/{elapsedDays} {t.daysWord} <span className="text-[10px]">({elapsedDays * 2} {t.shiftsWord})</span></span>
+                          </td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
                 </div>
               )}
-              <div className="mt-4 flex flex-wrap items-center gap-4 text-xs text-slate-500">
-                {STATUS_OPTIONS.map((s) => (
-                  <span key={s} className="flex items-center gap-1.5">
-                    <span className={`h-2.5 w-2.5 rounded-full ${STATUS_STYLES[s]}`} /> {t.statusLabel[s]}
-                  </span>
-                ))}
-                <span className="text-slate-400">{t.legendDoubleShift}</span>
+              <div className="mt-4 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                {STATUS_OPTIONS.map((s) => {
+                  const active = highlightStatus === s
+                  const units = shiftUnits({ status: s })
+                  const days = monthStats.byStatus[s] || 0
+                  return (
+                    <button
+                      key={s}
+                      type="button"
+                      onMouseEnter={() => setHighlightStatus(s)}
+                      onMouseLeave={() => setHighlightStatus(null)}
+                      onFocus={() => setHighlightStatus(s)}
+                      onBlur={() => setHighlightStatus(null)}
+                      title={`${t.daysCount(days)} × ${units}`}
+                      className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 transition-all ${
+                        active ? 'border-brand-300 bg-brand-50 text-slate-800 shadow-sm' : 'border-transparent hover:bg-slate-50'
+                      }`}
+                    >
+                      <span className={`h-2.5 w-2.5 rounded-full ${STATUS_STYLES[s]}`} />
+                      {t.statusLabel[s]}
+                      <span className="font-semibold text-slate-600">({units} {t.countWord})</span>
+                    </button>
+                  )
+                })}
               </div>
             </motion.div>
           )}
@@ -685,7 +743,7 @@ export default function Attendance() {
               </Field>
             ) : null}
 
-            {modalStatus === 'doubleShift' ? (
+            {/* Next-day Duty Off checkbox (commented out)
               <label className="flex items-center gap-2 text-xs font-medium text-slate-600">
                 <input
                   type="checkbox"
@@ -696,7 +754,7 @@ export default function Attendance() {
                 />
                 {t.suggestNextDayOff(formatDate(nextDateISO(selectedDate)))}
               </label>
-            ) : null}
+            ) : null} */}
 
             <div className="flex justify-end gap-2 pt-1">
               <SecondaryButton type="button" onClick={() => setEditTarget(null)} disabled={saving}>
